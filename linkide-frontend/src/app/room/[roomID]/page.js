@@ -16,7 +16,8 @@ export default function RoomPage() {
   const router = useRouter();
   const { data: session, status } = useSession();
   
-  const roomId = params.roomId;
+  const roomId = params.roomID ?? params.roomId;
+  const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
   const [socket, setSocket] = useState(null);
   const [language, setLanguage] = useState('javascript');
   const [output, setOutput] = useState('Terminal ready. Click "Run Code" to deploy your code sandbox container...');
@@ -37,7 +38,7 @@ export default function RoomPage() {
     if (status !== "authenticated") return;
 
     // Connect to your separate Node.js state execution cluster backend port
-    const socketInstance = io('http://localhost:5000');
+    const socketInstance = io(apiBase);
     setSocket(socketInstance);
 
     const username = session?.user?.name || session?.user?.email || "Anonymous Dev";
@@ -53,7 +54,13 @@ export default function RoomPage() {
     return () => {
       socketInstance.disconnect();
     };
-  }, [status, roomId, session]);
+  }, [status, roomId, session, apiBase]);
+
+  useEffect(() => {
+    if (status === 'unauthenticated') {
+      router.replace('/');
+    }
+  }, [status, router]);
 
   const handleLanguageChange = (e) => {
     const selectedLang = e.target.value;
@@ -72,28 +79,45 @@ export default function RoomPage() {
     setTimeout(() => setCopied(false), 2000);
   };
 
-  // Mock Execute trigger - We will link this directly to the Express + Docker backend runtimes next!
   const triggerSandboxRun = async () => {
     setIsRunning(true);
-    setTimeout(() => {
-      setOutput(`[Docker Engine Status Logs]: Compiled Successfully.\nHello from inside your execution container environment!\nExit status: 0 (Clean Execution)`);
+    setOutput('Running in sandbox...\n');
+
+    try {
+      const res = await fetch(`${apiBase}/api/compile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code, language }),
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        setOutput(data.error || 'Execution request failed.');
+        return;
+      }
+
+      setOutput(data.output ?? 'Process finished with no output.');
+    } catch (err) {
+      setOutput(
+        `Could not reach the execution server at ${apiBase}.\n` +
+        `Make sure the backend is running (node server.js) and Docker Desktop is started.\n\n` +
+        err.message
+      );
+    } finally {
       setIsRunning(false);
-    }, 1500);
+    }
   };
 
-  if (status === "loading") return <div className="min-h-screen bg-[#09090b] flex items-center justify-center text-zinc-500 font-mono text-xs">Connecting to secure space cluster...</div>;
-// Redirect Effect
-useEffect(() => {
-  if (status === "unauthenticated") {
-    router.replace('/');
+  if (status === 'loading') {
+    return (
+      <div className="min-h-screen bg-[#09090b] flex items-center justify-center text-zinc-500 font-mono text-xs">
+        Connecting to secure space cluster...
+      </div>
+    );
   }
-}, [status, router]);
 
-// Loading UI
-if (status === "loading") return <Loading />;
-
-// Prevent render before redirect completes
-if (status === "unauthenticated") return null;
+  if (status === 'unauthenticated') return null;
 
   return (
     <div className="h-screen w-screen bg-[#09090b] flex flex-col text-zinc-200 overflow-hidden font-sans">
